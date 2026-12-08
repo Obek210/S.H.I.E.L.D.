@@ -1,0 +1,1376 @@
+name: Build S.H.I.E.L.D. Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Scaffold S.H.I.E.L.D. v2.0 project if missing
+        run: |
+          mkdir -p app/src/main/java/com/example/shield
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/mipmap-mdpi app/src/main/res/mipmap-hdpi app/src/main/res/mipmap-xhdpi app/src/main/res/mipmap-xxhdpi app/src/main/res/mipmap-xxxhdpi
+
+          if [ ! -f settings.gradle.kts ]; then
+            cat <<'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SHIELD"
+          include(":app")
+          EOF
+          fi
+
+          if [ ! -f build.gradle.kts ]; then
+            cat <<'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          fi
+
+          if [ ! -f gradle.properties ]; then
+            cat <<'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+          fi
+
+          if [ ! -f app/build.gradle.kts ]; then
+            cat <<'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.shield"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.shield"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 2
+                  versionName = "2.0"
+              }
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("androidx.lifecycle:lifecycle-service:2.8.4")
+              implementation("androidx.camera:camera-core:1.3.4")
+              implementation("androidx.camera:camera-camera2:1.3.4")
+              implementation("androidx.camera:camera-lifecycle:1.3.4")
+              implementation("com.google.mlkit:face-detection:16.1.7")
+          }
+          EOF
+          fi
+
+          if [ ! -f app/src/main/res/xml/device_admin_policies.xml ]; then
+            cat <<'EOF' > app/src/main/res/xml/device_admin_policies.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-policies>
+                  <force-lock />
+                  <watch-login />
+              </uses-policies>
+          </device-admin>
+          EOF
+          fi
+
+          if [ ! -f app/src/main/AndroidManifest.xml ]; then
+            cat <<'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:label="S.H.I.E.L.D."
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".ShieldGuardService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:foregroundServiceType="camera|specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="Anti-theft motion and intruder screen-lock protection" />
+                  </service>
+                  <receiver
+                      android:name=".ShieldDeviceAdminReceiver"
+                      android:permission="android.permission.BIND_DEVICE_ADMIN"
+                      android:exported="true">
+                      <meta-data
+                          android:name="android.app.device_admin"
+                          android:resource="@xml/device_admin_policies" />
+                      <intent-filter>
+                          <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+                      </intent-filter>
+                  </receiver>
+                  <receiver
+                      android:name=".BootReceiver"
+                      android:enabled="true"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                      </intent-filter>
+                  </receiver>
+              </application>
+          </manifest>
+          EOF
+          fi
+
+          if [ ! -f app/src/main/java/com/example/shield/ShieldPrefs.kt ]; then
+            cat <<'EOF' > app/src/main/java/com/example/shield/ShieldPrefs.kt
+          package com.example.shield
+
+          import android.content.Context
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          object ShieldPrefs {
+              private const val PREF_NAME = "shield_secure_prefs"
+              private const val KEY_PIN = "app_pin_code"
+              private const val KEY_SERVICE_ACTIVE = "service_active"
+              private const val KEY_INTRUDER_WATCH = "intruder_watch_enabled"
+              private const val KEY_SHAKE_LOCK = "shake_lock_enabled"
+              private const val KEY_CHARGER_ALARM = "charger_alarm_enabled"
+              private const val KEY_WRONG_PASS_CAPTURE = "wrong_pass_capture_enabled"
+              private const val KEY_SIREN_ENABLED = "siren_enabled"
+              private const val KEY_SEND_ALERT = "send_alert_enabled"
+              private const val KEY_EVENT_LOGS = "event_logs_json"
+
+              fun getPin(context: Context): String? =
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PIN, null)
+
+              fun setPin(context: Context, pin: String) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putString(KEY_PIN, pin).apply()
+              }
+
+              fun isServiceActive(context: Context): Boolean =
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getBoolean(KEY_SERVICE_ACTIVE, false)
+
+              fun setServiceActive(context: Context, active: Boolean) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putBoolean(KEY_SERVICE_ACTIVE, active).apply()
+              }
+
+              fun isIntruderWatchEnabled(context: Context): Boolean =
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getBoolean(KEY_INTRUDER_WATCH, true)
+
+              fun setIntruderWatchEnabled(context: Context, enabled: Boolean) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putBoolean(KEY_INTRUDER_WATCH, enabled).apply()
+              }
+
+              fun isShakeLockEnabled(context: Context): Boolean =
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getBoolean(KEY_SHAKE_LOCK, true)
+
+              fun setShakeLockEnabled(context: Context, enabled: Boolean) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putBoolean(KEY_SHAKE_LOCK, enabled).apply()
+              }
+
+              fun isChargerAlarmEnabled(context: Context): Boolean =
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getBoolean(KEY_CHARGER_ALARM, true)
+
+              fun setChargerAlarmEnabled(context: Context, enabled: Boolean) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putBoolean(KEY_CHARGER_ALARM, enabled).apply()
+              }
+
+              fun isWrongPassCaptureEnabled(context: Context): Boolean =
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getBoolean(KEY_WRONG_PASS_CAPTURE, true)
+
+              fun setWrongPassCaptureEnabled(context: Context, enabled: Boolean) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putBoolean(KEY_WRONG_PASS_CAPTURE, enabled).apply()
+              }
+
+              fun isSirenEnabled(context: Context): Boolean =
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getBoolean(KEY_SIREN_ENABLED, true)
+
+              fun setSirenEnabled(context: Context, enabled: Boolean) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putBoolean(KEY_SIREN_ENABLED, enabled).apply()
+              }
+
+              fun isSendAlertEnabled(context: Context): Boolean =
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getBoolean(KEY_SEND_ALERT, true)
+
+              fun setSendAlertEnabled(context: Context, enabled: Boolean) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putBoolean(KEY_SEND_ALERT, enabled).apply()
+              }
+
+              fun addLog(context: Context, title: String, detail: String, photoPath: String? = null) {
+                  val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                  val raw = prefs.getString(KEY_EVENT_LOGS, "[]") ?: "[]"
+                  val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+                  val timeStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                  val obj = JSONObject().apply {
+                      put("time", timeStr)
+                      put("title", title)
+                      put("detail", detail)
+                      put("photo", photoPath ?: "")
+                  }
+                  val updated = JSONArray()
+                  updated.put(obj)
+                  val maxItems = minOf(arr.length(), 49)
+                  for (i in 0 until maxItems) {
+                      updated.put(arr.getJSONObject(i))
+                  }
+                  prefs.edit().putString(KEY_EVENT_LOGS, updated.toString()).apply()
+              }
+
+              fun getLogs(context: Context): List<LogItem> {
+                  val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getString(KEY_EVENT_LOGS, "[]") ?: "[]"
+                  val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+                  val result = mutableListOf<LogItem>()
+                  for (i in 0 until arr.length()) {
+                      val o = arr.optJSONObject(i) ?: continue
+                      result.add(
+                          LogItem(
+                              time = o.optString("time"),
+                              title = o.optString("title"),
+                              detail = o.optString("detail"),
+                              photoPath = o.optString("photo").ifEmpty { null }
+                          )
+                      )
+                  }
+                  return result
+              }
+
+              fun clearLogs(context: Context) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit().putString(KEY_EVENT_LOGS, "[]").apply()
+              }
+
+              data class LogItem(
+                  val time: String,
+                  val title: String,
+                  val detail: String,
+                  val photoPath: String?
+              )
+          }
+          EOF
+          fi
+
+          if [ ! -f app/src/main/java/com/example/shield/ShieldDeviceAdminReceiver.kt ]; then
+            cat <<'EOF' > app/src/main/java/com/example/shield/ShieldDeviceAdminReceiver.kt
+          package com.example.shield
+
+          import android.app.admin.DeviceAdminReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import android.os.UserHandle
+          import android.widget.Toast
+
+          class ShieldDeviceAdminReceiver : DeviceAdminReceiver() {
+              override fun onEnabled(context: Context, intent: Intent) {
+                  super.onEnabled(context, intent)
+                  Toast.makeText(context, "S.H.I.E.L.D.: Ekran qulflash va parol nazorati yoqildi", Toast.LENGTH_SHORT).show()
+              }
+
+              override fun onDisabled(context: Context, intent: Intent) {
+                  super.onDisabled(context, intent)
+                  Toast.makeText(context, "S.H.I.E.L.D.: Administrator huquqi o'chirildi", Toast.LENGTH_SHORT).show()
+              }
+
+              override fun onPasswordFailed(context: Context, intent: Intent, user: UserHandle) {
+                  super.onPasswordFailed(context, intent, user)
+                  if (!ShieldPrefs.isWrongPassCaptureEnabled(context)) return
+                  ShieldPrefs.addLog(
+                      context,
+                      title = "Noto'g'ri parol kiritildi!",
+                      detail = "Qulf ekranida noto'g'ri parol terildi"
+                  )
+                  val serviceIntent = Intent(context, ShieldGuardService::class.java).apply {
+                      action = ShieldGuardService.ACTION_WRONG_PASSWORD
+                  }
+                  try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          context.startForegroundService(serviceIntent)
+                      } else {
+                          context.startService(serviceIntent)
+                      }
+                  } catch (_: Exception) {
+                  }
+              }
+          }
+          EOF
+          fi
+
+          if [ ! -f app/src/main/java/com/example/shield/BootReceiver.kt ]; then
+            cat <<'EOF' > app/src/main/java/com/example/shield/BootReceiver.kt
+          package com.example.shield
+
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+
+          class BootReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent?) {
+                  if (intent?.action == Intent.ACTION_BOOT_COMPLETED && ShieldPrefs.isServiceActive(context)) {
+                      val serviceIntent = Intent(context, ShieldGuardService::class.java).apply {
+                          action = ShieldGuardService.ACTION_START_GUARD
+                      }
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          context.startForegroundService(serviceIntent)
+                      } else {
+                          context.startService(serviceIntent)
+                      }
+                  }
+              }
+          }
+          EOF
+          fi
+
+          if [ ! -f app/src/main/java/com/example/shield/ShieldGuardService.kt ]; then
+            cat <<'EOF' > app/src/main/java/com/example/shield/ShieldGuardService.kt
+          package com.example.shield
+
+          import android.Manifest
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.admin.DevicePolicyManager
+          import android.content.BroadcastReceiver
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.hardware.Sensor
+          import android.hardware.SensorEvent
+          import android.hardware.SensorEventListener
+          import android.hardware.SensorManager
+          import android.media.AudioManager
+          import android.media.ToneGenerator
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.util.Log
+          import androidx.camera.core.CameraSelector
+          import androidx.camera.core.ImageCapture
+          import androidx.camera.core.ImageCaptureException
+          import androidx.camera.lifecycle.ProcessCameraProvider
+          import androidx.core.app.NotificationCompat
+          import androidx.core.content.ContextCompat
+          import androidx.lifecycle.LifecycleService
+          import com.google.mlkit.vision.common.InputImage
+          import com.google.mlkit.vision.face.FaceDetection
+          import com.google.mlkit.vision.face.FaceDetectorOptions
+          import java.io.File
+          import kotlin.math.abs
+          import kotlin.math.sqrt
+
+          class ShieldGuardService : LifecycleService(), SensorEventListener {
+              private lateinit var dpm: DevicePolicyManager
+              private lateinit var adminComponent: ComponentName
+              private lateinit var sensorManager: SensorManager
+              private var accelerometer: Sensor? = null
+
+              private var lastAccelMagnitude = SensorManager.GRAVITY_EARTH
+              private var lastTriggerTimeMs = 0L
+              private var isScanningFace = false
+              private var toneGenerator: ToneGenerator? = null
+              private val mainHandler = Handler(Looper.getMainLooper())
+
+              companion object {
+                  const val ACTION_START_GUARD = "com.example.shield.START_GUARD"
+                  const val ACTION_STOP_GUARD = "com.example.shield.STOP_GUARD"
+                  const val ACTION_SCAN_NOW = "com.example.shield.SCAN_NOW"
+                  const val ACTION_WRONG_PASSWORD = "com.example.shield.WRONG_PASSWORD"
+                  const val ACTION_STOP_SIREN = "com.example.shield.STOP_SIREN"
+                  const val BROADCAST_STATUS_UPDATED = "com.example.shield.STATUS_UPDATED"
+
+                  private const val FG_CHANNEL_ID = "shield_foreground_channel"
+                  private const val ALERT_CHANNEL_ID = "shield_watch_alert_channel"
+                  private const val FG_NOTIFICATION_ID = 1001
+                  private const val ALERT_NOTIFICATION_ID = 2026
+                  private const val TAG = "ShieldGuardService"
+
+                  private const val STRONG_SHAKE_THRESHOLD = 9.5f
+                  private const val COOLDOWN_MS = 3500L
+              }
+
+              private val systemEventsReceiver = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context?, intent: Intent?) {
+                      when (intent?.action) {
+                          Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> {
+                              if (ShieldPrefs.isIntruderWatchEnabled(this@ShieldGuardService)) {
+                                  mainHandler.postDelayed({
+                                      scanForIntruder(forceSaveEvenIfNoFace = false, triggerReason = "Ekran yoqilganda kuzatuv tekshiruvi")
+                                  }, 600L)
+                              }
+                          }
+                          Intent.ACTION_POWER_DISCONNECTED -> {
+                              if (ShieldPrefs.isChargerAlarmEnabled(this@ShieldGuardService)) {
+                                  triggerDefense(
+                                      title = "Zaryadkadan uzildi!",
+                                      detail = "Kuzatishyapti (telefon quvvatlagichdan uzildi)",
+                                      playAlarm = true,
+                                      captureIntruderPhoto = true
+                                  )
+                              }
+                          }
+                      }
+                  }
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                  adminComponent = ComponentName(this, ShieldDeviceAdminReceiver::class.java)
+                  sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+                  accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+                  createNotificationChannels()
+
+                  val filter = IntentFilter().apply {
+                      addAction(Intent.ACTION_USER_PRESENT)
+                      addAction(Intent.ACTION_SCREEN_ON)
+                      addAction(Intent.ACTION_POWER_DISCONNECTED)
+                  }
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      registerReceiver(systemEventsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                  } else {
+                      registerReceiver(systemEventsReceiver, filter)
+                  }
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  super.onStartCommand(intent, flags, startId)
+                  when (intent?.action) {
+                      ACTION_STOP_GUARD -> {
+                          stopSiren()
+                          ShieldPrefs.setServiceActive(this, false)
+                          sensorManager.unregisterListener(this)
+                          stopForeground(STOP_FOREGROUND_REMOVE)
+                          stopSelf()
+                          notifyUiUpdated()
+                          return START_NOT_STICKY
+                      }
+                      ACTION_STOP_SIREN -> stopSiren()
+                      ACTION_SCAN_NOW -> {
+                          ensureForeground()
+                          scanForIntruder(forceSaveEvenIfNoFace = false, triggerReason = "Qo'lda tekshiruv")
+                      }
+                      ACTION_WRONG_PASSWORD -> {
+                          ensureForeground()
+                          triggerDefense(
+                              title = "Noto'g'ri parol!",
+                              detail = "Kuzatishyapti (telefon paroli noto'g'ri terildi)",
+                              playAlarm = true,
+                              captureIntruderPhoto = true
+                          )
+                      }
+                      else -> {
+                          ensureForeground()
+                          ShieldPrefs.setServiceActive(this, true)
+                          registerShakeSensor()
+                          notifyUiUpdated()
+                      }
+                  }
+                  return START_STICKY
+              }
+
+              private fun ensureForeground() {
+                  startForeground(FG_NOTIFICATION_ID, buildForegroundNotification())
+              }
+
+              private fun buildForegroundNotification(): Notification {
+                  val openAppIntent = PendingIntent.getActivity(
+                      this, 0, Intent(this, MainActivity::class.java),
+                      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                  )
+                  val stopIntent = PendingIntent.getService(
+                      this, 1, Intent(this, ShieldGuardService::class.java).apply { action = ACTION_STOP_GUARD },
+                      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                  )
+                  return NotificationCompat.Builder(this, FG_CHANNEL_ID)
+                      .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                      .setContentTitle("S.H.I.E.L.D. fonda faol")
+                      .setContentText("Kuzatuv, harakat, zaryadka va parol himoyasi ishlayapti")
+                      .setContentIntent(openAppIntent)
+                      .addAction(android.R.drawable.ic_media_pause, "To'xtatish", stopIntent)
+                      .setOngoing(true)
+                      .setPriority(NotificationCompat.PRIORITY_LOW)
+                      .build()
+              }
+
+              private fun registerShakeSensor() {
+                  accelerometer?.let { sensor ->
+                      sensorManager.unregisterListener(this)
+                      sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+                  }
+              }
+
+              override fun onSensorChanged(event: SensorEvent?) {
+                  if (event == null || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+                  if (!ShieldPrefs.isShakeLockEnabled(this)) return
+
+                  val x = event.values[0]
+                  val y = event.values[1]
+                  val z = event.values[2]
+                  val magnitude = sqrt((x * x + y * y + z * z).toDouble()).toFloat()
+                  val delta = abs(magnitude - lastAccelMagnitude)
+                  lastAccelMagnitude = magnitude
+
+                  val now = System.currentTimeMillis()
+                  if (delta >= STRONG_SHAKE_THRESHOLD && (now - lastTriggerTimeMs) > COOLDOWN_MS) {
+                      lastTriggerTimeMs = now
+                      triggerDefense(
+                          title = "Qattiq silkinish / O'g'irlik!",
+                          detail = "Kuzatishyapti (keskin harakat aniqlandi)",
+                          playAlarm = true,
+                          captureIntruderPhoto = false
+                      )
+                  }
+              }
+
+              override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+              fun scanForIntruder(forceSaveEvenIfNoFace: Boolean, triggerReason: String) {
+                  if (isScanningFace) return
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                      Log.w(TAG, "Kamera ruxsati berilmagan")
+                      return
+                  }
+                  isScanningFace = true
+                  val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
+                  cameraProviderFuture.addListener({
+                      try {
+                          val cameraProvider = cameraProviderFuture.get()
+                          val imageCapture = ImageCapture.Builder()
+                              .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                              .build()
+                          val galleryDir = File(filesDir, "shield_gallery").apply { mkdirs() }
+                          val photoFile = File(galleryDir, "intruder_${System.currentTimeMillis()}.jpg")
+                          val outputOptions = ImageCapture.OutputFileOptions.Builder(photoFile).build()
+
+                          cameraProvider.unbindAll()
+                          cameraProvider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, imageCapture)
+                          imageCapture.takePicture(
+                              outputOptions,
+                              ContextCompat.getMainExecutor(this),
+                              object : ImageCapture.OnImageSavedCallback {
+                                  override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                      processCapturedPhoto(photoFile, forceSaveEvenIfNoFace, triggerReason)
+                                  }
+                                  override fun onError(exception: ImageCaptureException) {
+                                      isScanningFace = false
+                                      photoFile.delete()
+                                      Log.e(TAG, "Rasm olishda xato: ${exception.message}")
+                                  }
+                              }
+                          )
+                      } catch (e: Exception) {
+                          isScanningFace = false
+                          Log.e(TAG, "Fon kamerasiga ulanish xatosi: ${e.message}")
+                      }
+                  }, ContextCompat.getMainExecutor(this))
+              }
+
+              private fun processCapturedPhoto(photoFile: File, forceSave: Boolean, triggerReason: String) {
+                  val options = FaceDetectorOptions.Builder()
+                      .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                      .build()
+                  val detector = FaceDetection.getClient(options)
+                  val image = try {
+                      InputImage.fromFilePath(this, Uri.fromFile(photoFile))
+                  } catch (_: Exception) {
+                      isScanningFace = false
+                      photoFile.delete()
+                      return
+                  }
+
+                  detector.process(image)
+                      .addOnSuccessListener { faces ->
+                          isScanningFace = false
+                          if (faces.isNotEmpty() || forceSave) {
+                              val faceInfo = if (faces.isNotEmpty()) "${faces.size} ta yuz aniqlandi" else "Rasm saqlandi"
+                              val locked = tryLockScreen()
+                              val detail = "Kuzatishyapti ($triggerReason — $faceInfo)"
+
+                              ShieldPrefs.addLog(
+                                  context = this,
+                                  title = "Begona kuzatuv aniqlandi!",
+                                  detail = detail,
+                                  photoPath = photoFile.absolutePath
+                              )
+                              if (ShieldPrefs.isSendAlertEnabled(this)) {
+                                  sendAlertNotification("S.H.I.E.L.D.: Kuzatishyapti!", detail, locked)
+                              }
+                              if (ShieldPrefs.isSirenEnabled(this) && faces.isNotEmpty()) {
+                                  playSirenBrief()
+                              }
+                              notifyUiUpdated()
+                          } else {
+                              photoFile.delete()
+                          }
+                      }
+                      .addOnFailureListener {
+                          isScanningFace = false
+                          if (!forceSave) photoFile.delete()
+                      }
+              }
+
+              private fun triggerDefense(
+                  title: String,
+                  detail: String,
+                  playAlarm: Boolean,
+                  captureIntruderPhoto: Boolean
+              ) {
+                  val locked = tryLockScreen()
+                  ShieldPrefs.addLog(this, title = title, detail = detail)
+                  if (ShieldPrefs.isSendAlertEnabled(this)) {
+                      sendAlertNotification(title, detail, locked)
+                  }
+                  if (playAlarm && ShieldPrefs.isSirenEnabled(this)) {
+                      playSirenBrief()
+                  }
+                  if (captureIntruderPhoto && ShieldPrefs.isIntruderWatchEnabled(this)) {
+                      scanForIntruder(forceSaveEvenIfNoFace = true, triggerReason = title)
+                  }
+                  notifyUiUpdated()
+              }
+
+              private fun tryLockScreen(): Boolean {
+                  return try {
+                      if (dpm.isAdminActive(adminComponent)) {
+                          dpm.lockNow()
+                          true
+                      } else {
+                          false
+                      }
+                  } catch (e: Exception) {
+                      Log.e(TAG, "Ekranni o'chirishda xato: ${e.message}")
+                      false
+                  }
+              }
+
+              private fun playSirenBrief() {
+                  try {
+                      stopSiren()
+                      toneGenerator = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+                      toneGenerator?.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 2500)
+                      mainHandler.postDelayed({ stopSiren() }, 2600L)
+                  } catch (e: Exception) {
+                      Log.e(TAG, "Sirena xatosi: ${e.message}")
+                  }
+              }
+
+              private fun stopSiren() {
+                  try {
+                      toneGenerator?.stopTone()
+                      toneGenerator?.release()
+                      toneGenerator = null
+                  } catch (_: Exception) {
+                  }
+              }
+
+              private fun sendAlertNotification(title: String, detail: String, screenLocked: Boolean) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                          return
+                      }
+                  }
+                  val stateSuffix = if (screenLocked) " [Ekran o'chirildi]" else " [Ekran o'chirilmadi]"
+                  val stopSirenIntent = PendingIntent.getService(
+                      this, 2, Intent(this, ShieldGuardService::class.java).apply { action = ACTION_STOP_SIREN },
+                      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                  )
+                  val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                      .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                      .setContentTitle(title)
+                      .setContentText(detail + stateSuffix)
+                      .setPriority(NotificationCompat.PRIORITY_HIGH)
+                      .addAction(android.R.drawable.ic_lock_silent_mode, "Ovozni o'chirish", stopSirenIntent)
+                      .setAutoCancel(true)
+                      .build()
+                  val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  manager.notify(ALERT_NOTIFICATION_ID, notification)
+              }
+
+              private fun createNotificationChannels() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      manager.createNotificationChannel(
+                          NotificationChannel(FG_CHANNEL_ID, "S.H.I.E.L.D. Fon Himoyasi", NotificationManager.IMPORTANCE_LOW)
+                      )
+                      manager.createNotificationChannel(
+                          NotificationChannel(ALERT_CHANNEL_ID, "S.H.I.E.L.D. Ogohlantirishlari", NotificationManager.IMPORTANCE_HIGH)
+                      )
+                  }
+              }
+
+              private fun notifyUiUpdated() {
+                  sendBroadcast(Intent(BROADCAST_STATUS_UPDATED).setPackage(packageName))
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  stopSiren()
+                  sensorManager.unregisterListener(this)
+                  try {
+                      unregisterReceiver(systemEventsReceiver)
+                  } catch (_: Exception) {
+                  }
+              }
+
+              override fun onBind(intent: Intent): IBinder? {
+                  super.onBind(intent)
+                  return null
+              }
+          }
+          EOF
+          fi
+
+          if [ ! -f app/src/main/java/com/example/shield/MainActivity.kt ]; then
+            cat <<'EOF' > app/src/main/java/com/example/shield/MainActivity.kt
+          package com.example.shield
+
+          import android.Manifest
+          import android.app.AlertDialog
+          import android.app.admin.DevicePolicyManager
+          import android.content.BroadcastReceiver
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.graphics.BitmapFactory
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Build
+          import android.os.Bundle
+          import android.text.InputType
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.FrameLayout
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.Switch
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.content.ContextCompat
+          import java.io.File
+
+          class MainActivity : AppCompatActivity() {
+              private lateinit var dpm: DevicePolicyManager
+              private lateinit var adminComponent: ComponentName
+
+              private lateinit var rootFrame: FrameLayout
+              private lateinit var dashboardScroll: ScrollView
+              private lateinit var galleryScroll: ScrollView
+              private lateinit var pinOverlay: LinearLayout
+
+              private lateinit var serviceStatusText: TextView
+              private lateinit var adminStatusText: TextView
+              private lateinit var toggleServiceBtn: Button
+              private lateinit var galleryContainer: LinearLayout
+              private lateinit var logsContainer: LinearLayout
+
+              private var isUnlockedThisSession = false
+
+              private val permissionsLauncher =
+                  registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                      refreshStatusViews()
+                  }
+
+              private val serviceUpdateReceiver = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context?, intent: Intent?) {
+                      refreshStatusViews()
+                      refreshGalleryAndLogs()
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                  adminComponent = ComponentName(this, ShieldDeviceAdminReceiver::class.java)
+
+                  requestNeededPermissions()
+                  setContentView(buildRootLayout())
+
+                  if (ShieldPrefs.getPin(this) == null) {
+                      isUnlockedThisSession = true
+                      pinOverlay.visibility = View.GONE
+                      promptCreatePinDialog()
+                  } else if (!isUnlockedThisSession) {
+                      pinOverlay.visibility = View.VISIBLE
+                  }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  val filter = IntentFilter(ShieldGuardService.BROADCAST_STATUS_UPDATED)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      registerReceiver(serviceUpdateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                  } else {
+                      registerReceiver(serviceUpdateReceiver, filter)
+                  }
+                  refreshStatusViews()
+                  refreshGalleryAndLogs()
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  try {
+                      unregisterReceiver(serviceUpdateReceiver)
+                  } catch (_: Exception) {
+                  }
+              }
+
+              private fun buildRootLayout(): FrameLayout {
+                  rootFrame = FrameLayout(this).apply {
+                      setBackgroundColor(Color.parseColor("#0D1117"))
+                  }
+                  dashboardScroll = buildDashboardView()
+                  galleryScroll = buildGalleryAndLogsView().apply { visibility = View.GONE }
+                  pinOverlay = buildPinLockOverlay().apply { visibility = View.GONE }
+                  rootFrame.addView(dashboardScroll)
+                  rootFrame.addView(galleryScroll)
+                  rootFrame.addView(pinOverlay)
+                  return rootFrame
+              }
+
+              private fun buildPinLockOverlay(): LinearLayout {
+                  val overlay = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(56, 56, 56, 56)
+                      setBackgroundColor(Color.parseColor("#0D1117"))
+                      isClickable = true
+                      isFocusable = true
+                  }
+                  val lockIcon = TextView(this).apply {
+                      text = "S.H.I.E.L.D."
+                      textSize = 28f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#58A6FF"))
+                      gravity = Gravity.CENTER
+                      setPadding(0, 0, 0, 12)
+                  }
+                  val hintText = TextView(this).apply {
+                      text = "Ilovaga kirish uchun PIN-kodni kiriting"
+                      textSize = 15f
+                      setTextColor(Color.parseColor("#C9D1D9"))
+                      gravity = Gravity.CENTER
+                      setPadding(0, 0, 0, 24)
+                  }
+                  val pinInput = EditText(this).apply {
+                      hint = "PIN-kod (4-6 raqam)"
+                      setHintTextColor(Color.GRAY)
+                      setTextColor(Color.WHITE)
+                      textSize = 20f
+                      gravity = Gravity.CENTER
+                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                      background = cardBackground("#161B22")
+                      setPadding(32, 24, 32, 24)
+                  }
+                  val unlockBtn = styledButton("Kirish", "#238636").apply {
+                      setOnClickListener {
+                          val entered = pinInput.text.toString().trim()
+                          val savedPin = ShieldPrefs.getPin(this@MainActivity)
+                          if (savedPin != null && entered == savedPin) {
+                              isUnlockedThisSession = true
+                              pinInput.setText("")
+                              pinOverlay.visibility = View.GONE
+                          } else {
+                              Toast.makeText(this@MainActivity, "PIN-kod noto'g'ri!", Toast.LENGTH_SHORT).show()
+                              pinInput.setText("")
+                          }
+                      }
+                  }
+                  overlay.addView(lockIcon)
+                  overlay.addView(hintText)
+                  overlay.addView(pinInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                      bottomMargin = 24
+                  })
+                  overlay.addView(unlockBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  return overlay
+              }
+
+              private fun buildDashboardView(): ScrollView {
+                  val scroll = ScrollView(this)
+                  val container = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(36, 44, 36, 60)
+                  }
+                  val headerTitle = TextView(this).apply {
+                      text = "S.H.I.E.L.D."
+                      textSize = 26f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#58A6FF"))
+                  }
+                  val headerSub = TextView(this).apply {
+                      text = "Screen Hiding & Intrusion Early Lock Defense • by OTABEK HUSANOV"
+                      textSize = 12f
+                      setTextColor(Color.parseColor("#8B949E"))
+                      setPadding(0, 4, 0, 24)
+                  }
+                  val statusCard = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = cardBackground("#161B22")
+                      setPadding(32, 28, 32, 28)
+                  }
+                  serviceStatusText = TextView(this).apply {
+                      text = "Fon himoyasi: O'CHIRILGAN"
+                      textSize = 17f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.WHITE)
+                      setPadding(0, 0, 0, 8)
+                  }
+                  adminStatusText = TextView(this).apply {
+                      text = "Ekran o'chirish ruxsati (Admin): Tekshirilmoqda..."
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#8B949E"))
+                      setPadding(0, 0, 0, 20)
+                  }
+                  toggleServiceBtn = styledButton("Fon himoyasini YOQISH", "#238636").apply {
+                      setOnClickListener {
+                          if (ShieldPrefs.isServiceActive(this@MainActivity)) stopGuardService() else startGuardService()
+                      }
+                  }
+                  val enableAdminBtn = styledButton("Admin ruxsatini yoqish (Ekran o'chirish)", "#1F6FEB").apply {
+                      setOnClickListener {
+                          val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                              putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
+                              putExtra(
+                                  DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                  "Begona kuzatuv, noto'g'ri parol va qattiq silkinishda ekranni avtomatik o'chirish uchun ruxsat bering."
+                              )
+                          }
+                          startActivity(intent)
+                      }
+                  }
+                  statusCard.addView(serviceStatusText)
+                  statusCard.addView(adminStatusText)
+                  statusCard.addView(toggleServiceBtn, matchWrapParams(12))
+                  statusCard.addView(enableAdminBtn, matchWrapParams(0))
+
+                  val featuresCard = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = cardBackground("#161B22")
+                      setPadding(32, 24, 32, 24)
+                  }
+                  featuresCard.addView(TextView(this).apply {
+                      text = "Himoya modullari"
+                      textSize = 16f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#58A6FF"))
+                      setPadding(0, 0, 0, 14)
+                  })
+                  featuresCard.addView(createFeatureSwitch("Begona odam kuzatuvida avto-o'chirish + rasm", ShieldPrefs.isIntruderWatchEnabled(this)) { ShieldPrefs.setIntruderWatchEnabled(this, it) })
+                  featuresCard.addView(createFeatureSwitch("Qattiq silkinish / O'g'irlikdan himoya", ShieldPrefs.isShakeLockEnabled(this)) { ShieldPrefs.setShakeLockEnabled(this, it) })
+                  featuresCard.addView(createFeatureSwitch("Zaryadkadan uzilganda signal + rasm", ShieldPrefs.isChargerAlarmEnabled(this)) { ShieldPrefs.setChargerAlarmEnabled(this, it) })
+                  featuresCard.addView(createFeatureSwitch("Noto'g'ri parol kiritilganda yashirin rasm", ShieldPrefs.isWrongPassCaptureEnabled(this)) { ShieldPrefs.setWrongPassCaptureEnabled(this, it) })
+                  featuresCard.addView(createFeatureSwitch("Sirena (ogohlantirish ovozi)", ShieldPrefs.isSirenEnabled(this)) { ShieldPrefs.setSirenEnabled(this, it) })
+                  featuresCard.addView(createFeatureSwitch("Xabar yuborish ('Kuzatishyapti')", ShieldPrefs.isSendAlertEnabled(this)) { ShieldPrefs.setSendAlertEnabled(this, it) })
+
+                  val openGalleryBtn = styledButton("Galereya va Kuzatuv Jurnali", "#8957E5").apply {
+                      setOnClickListener {
+                          refreshGalleryAndLogs()
+                          dashboardScroll.visibility = View.GONE
+                          galleryScroll.visibility = View.VISIBLE
+                      }
+                  }
+                  val scanNowBtn = styledButton("Hozir tekshirish (Kamera + Yuz)", "#30363D").apply {
+                      setOnClickListener {
+                          val i = Intent(this@MainActivity, ShieldGuardService::class.java).apply { action = ShieldGuardService.ACTION_SCAN_NOW }
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+                          Toast.makeText(this@MainActivity, "Tekshiruv ishga tushirildi", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+                  val changePinBtn = styledButton("PIN-kodni o'zgartirish / o'rnatish", "#30363D").apply {
+                      setOnClickListener { promptCreatePinDialog() }
+                  }
+
+                  container.addView(headerTitle)
+                  container.addView(headerSub)
+                  container.addView(statusCard, matchWrapParams(20))
+                  container.addView(featuresCard, matchWrapParams(20))
+                  container.addView(openGalleryBtn, matchWrapParams(12))
+                  container.addView(scanNowBtn, matchWrapParams(12))
+                  container.addView(changePinBtn, matchWrapParams(0))
+                  scroll.addView(container)
+                  return scroll
+              }
+
+              private fun buildGalleryAndLogsView(): ScrollView {
+                  val scroll = ScrollView(this)
+                  val container = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(36, 44, 36, 60)
+                  }
+                  val backBtn = styledButton("← Orqaga (Asosiy panel)", "#30363D").apply {
+                      setOnClickListener {
+                          galleryScroll.visibility = View.GONE
+                          dashboardScroll.visibility = View.VISIBLE
+                      }
+                  }
+                  val title = TextView(this).apply {
+                      text = "Kuzatuv Galereyasi va Jurnal"
+                      textSize = 22f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.WHITE)
+                      setPadding(0, 20, 0, 8)
+                  }
+                  val clearAllBtn = styledButton("Barcha rasm va yozuvlarni tozalash", "#DA3633").apply {
+                      setOnClickListener {
+                          File(filesDir, "shield_gallery").listFiles()?.forEach { it.delete() }
+                          ShieldPrefs.clearLogs(this@MainActivity)
+                          refreshGalleryAndLogs()
+                          Toast.makeText(this@MainActivity, "Galereya va jurnal tozalandi", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+                  galleryContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  logsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+                  container.addView(backBtn, matchWrapParams(8))
+                  container.addView(title)
+                  container.addView(clearAllBtn, matchWrapParams(12))
+                  container.addView(TextView(this).apply {
+                      text = "Olingan rasmlar:"
+                      textSize = 16f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#58A6FF"))
+                      setPadding(0, 24, 0, 12)
+                  })
+                  container.addView(galleryContainer)
+                  container.addView(TextView(this).apply {
+                      text = "Hodisalar tarixi:"
+                      textSize = 16f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#58A6FF"))
+                      setPadding(0, 24, 0, 12)
+                  })
+                  container.addView(logsContainer)
+                  scroll.addView(container)
+                  return scroll
+              }
+
+              private fun refreshGalleryAndLogs() {
+                  if (!::galleryContainer.isInitialized) return
+                  galleryContainer.removeAllViews()
+                  val photos = File(filesDir, "shield_gallery").listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+                  if (photos.isEmpty()) {
+                      galleryContainer.addView(TextView(this).apply {
+                          text = "Hozircha saqlangan rasm yo'q."
+                          setTextColor(Color.parseColor("#8B949E"))
+                          textSize = 14f
+                      })
+                  } else {
+                      for (file in photos) {
+                          val itemCard = LinearLayout(this).apply {
+                              orientation = LinearLayout.VERTICAL
+                              background = cardBackground("#161B22")
+                              setPadding(24, 24, 24, 24)
+                          }
+                          BitmapFactory.decodeFile(file.absolutePath)?.let { bmp ->
+                              itemCard.addView(ImageView(this).apply {
+                                  setImageBitmap(bmp)
+                                  adjustViewBounds = true
+                                  maxHeight = 520
+                              }, matchWrapParams(12))
+                          }
+                          itemCard.addView(TextView(this).apply {
+                              text = file.name
+                              setTextColor(Color.parseColor("#C9D1D9"))
+                              textSize = 13f
+                              setPadding(0, 0, 0, 10)
+                          })
+                          itemCard.addView(styledButton("Rasmni o'chirish", "#DA3633").apply {
+                              setOnClickListener {
+                                  file.delete()
+                                  refreshGalleryAndLogs()
+                              }
+                          })
+                          galleryContainer.addView(itemCard, matchWrapParams(14))
+                      }
+                  }
+
+                  logsContainer.removeAllViews()
+                  val logs = ShieldPrefs.getLogs(this)
+                  if (logs.isEmpty()) {
+                      logsContainer.addView(TextView(this).apply {
+                          text = "Hozircha hodisalar qayd etilmagan."
+                          setTextColor(Color.parseColor("#8B949E"))
+                          textSize = 14f
+                      })
+                  } else {
+                      for (log in logs) {
+                          val logCard = LinearLayout(this).apply {
+                              orientation = LinearLayout.VERTICAL
+                              background = cardBackground("#161B22")
+                              setPadding(24, 20, 24, 20)
+                          }
+                          logCard.addView(TextView(this).apply {
+                              text = "${log.title}  •  ${log.time}"
+                              setTextColor(Color.WHITE)
+                              setTypeface(null, Typeface.BOLD)
+                              textSize = 14f
+                          })
+                          logCard.addView(TextView(this).apply {
+                              text = log.detail
+                              setTextColor(Color.parseColor("#8B949E"))
+                              textSize = 13f
+                              setPadding(0, 6, 0, 0)
+                          })
+                          logsContainer.addView(logCard, matchWrapParams(10))
+                      }
+                  }
+              }
+
+              private fun startGuardService() {
+                  val intent = Intent(this, ShieldGuardService::class.java).apply { action = ShieldGuardService.ACTION_START_GUARD }
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+                  ShieldPrefs.setServiceActive(this, true)
+                  refreshStatusViews()
+              }
+
+              private fun stopGuardService() {
+                  val intent = Intent(this, ShieldGuardService::class.java).apply { action = ShieldGuardService.ACTION_STOP_GUARD }
+                  startService(intent)
+                  ShieldPrefs.setServiceActive(this, false)
+                  refreshStatusViews()
+              }
+
+              private fun refreshStatusViews() {
+                  if (!::serviceStatusText.isInitialized) return
+                  val active = ShieldPrefs.isServiceActive(this)
+                  val adminActive = dpm.isAdminActive(adminComponent)
+                  serviceStatusText.text = if (active) "Fon himoyasi: FAOL (ekran yopilsa ham ishlaydi)" else "Fon himoyasi: O'CHIRILGAN"
+                  serviceStatusText.setTextColor(if (active) Color.parseColor("#3FB950") else Color.parseColor("#F85149"))
+                  adminStatusText.text = if (adminActive) "Admin ruxsati: YOQILGAN (ekranni avtomatik o'chira oladi)" else "Admin ruxsati: YOQILMAGAN (ekran o'chishi uchun yoqing)"
+                  toggleServiceBtn.text = if (active) "Fon himoyasini TO'XTATISH" else "Fon himoyasini YOQISH"
+                  toggleServiceBtn.background = cardBackground(if (active) "#DA3633" else "#238636")
+              }
+
+              private fun promptCreatePinDialog() {
+                  val input = EditText(this).apply {
+                      hint = "Yangi PIN-kod (kamida 4 ta raqam)"
+                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                  }
+                  AlertDialog.Builder(this)
+                      .setTitle("Ilova uchun PIN-kod o'rnatish")
+                      .setMessage("Begona odam S.H.I.E.L.D. sozlamalarini o'chirib qo'ymasligi uchun PIN-kod belgilang.")
+                      .setView(input)
+                      .setPositiveButton("Saqlash") { _, _ ->
+                          val pin = input.text.toString().trim()
+                          if (pin.length >= 4) {
+                              ShieldPrefs.setPin(this, pin)
+                              isUnlockedThisSession = true
+                              Toast.makeText(this, "PIN-kod saqlandi", Toast.LENGTH_SHORT).show()
+                          } else {
+                              Toast.makeText(this, "Kamida 4 ta raqam kiriting", Toast.LENGTH_SHORT).show()
+                          }
+                      }
+                      .setNegativeButton("Keyinroq", null)
+                      .show()
+              }
+
+              private fun createFeatureSwitch(label: String, initial: Boolean, onToggle: (Boolean) -> Unit): Switch {
+                  return Switch(this).apply {
+                      text = label
+                      isChecked = initial
+                      setTextColor(Color.parseColor("#C9D1D9"))
+                      textSize = 14f
+                      setPadding(0, 12, 0, 12)
+                      setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+                  }
+              }
+
+              private fun styledButton(title: String, hexColor: String): Button {
+                  return Button(this).apply {
+                      text = title
+                      setTextColor(Color.WHITE)
+                      isAllCaps = false
+                      textSize = 14f
+                      background = cardBackground(hexColor)
+                      setPadding(28, 22, 28, 22)
+                  }
+              }
+
+              private fun cardBackground(hexColor: String): GradientDrawable {
+                  return GradientDrawable().apply {
+                      setColor(Color.parseColor(hexColor))
+                      cornerRadius = 24f
+                  }
+              }
+
+              private fun matchWrapParams(bottomMarginPx: Int): LinearLayout.LayoutParams {
+                  return LinearLayout.LayoutParams(
+                      ViewGroup.LayoutParams.MATCH_PARENT,
+                      ViewGroup.LayoutParams.WRAP_CONTENT
+                  ).apply { bottomMargin = bottomMarginPx }
+              }
+
+              private fun requestNeededPermissions() {
+                  val needed = mutableListOf(Manifest.permission.CAMERA)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      needed.add(Manifest.permission.POST_NOTIFICATIONS)
+                  }
+                  val missing = needed.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+                  if (missing.isNotEmpty()) permissionsLauncher.launch(missing.toTypedArray())
+              }
+          }
+          EOF
+          fi
+
+          python3 - <<'PYEOF'
+          import os
+          from PIL import Image, ImageDraw, ImageFont
+
+          def make_icon(size):
+              img = Image.new("RGB", (size, size), (12, 19, 30))
+              draw = ImageDraw.Draw(img)
+              cx, cy = size * 0.5, size * 0.47
+              pad = int(size * 0.08)
+              draw.rounded_rectangle([pad, pad, size - pad, size - pad], radius=int(size * 0.20),
+                                     fill=(17, 25, 38), outline=(45, 195, 255), width=max(3, size // 128))
+              top_y, bot_y = size * 0.18, size * 0.78
+              left_x, right_x = size * 0.25, size * 0.75
+              shield_pts = [
+                  (cx, top_y),
+                  (right_x, top_y + size * 0.08),
+                  (right_x - size * 0.02, size * 0.54),
+                  (cx, bot_y),
+                  (left_x + size * 0.02, size * 0.54),
+                  (left_x, top_y + size * 0.08),
+              ]
+              draw.polygon(shield_pts, fill=(22, 35, 54), outline=(90, 215, 255))
+              lens_y = size * 0.50
+              r_out = size * 0.125
+              r_in = size * 0.045
+              draw.ellipse([cx - r_out, lens_y - r_out, cx + r_out, lens_y + r_out],
+                           fill=(14, 24, 38), outline=(70, 200, 255), width=max(2, size // 170))
+              draw.ellipse([cx - r_in, lens_y - r_in, cx + r_in, lens_y + r_in],
+                           fill=(8, 13, 20), outline=(55, 190, 255), width=max(2, size // 240))
+              try:
+                  f1 = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", int(size * 0.050))
+                  f2 = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", int(size * 0.024))
+              except Exception:
+                  f1 = ImageFont.load_default()
+                  f2 = ImageFont.load_default()
+              b1 = draw.textbbox((0, 0), "S.H.I.E.L.D.", font=f1)
+              draw.text((cx - (b1[2] - b1[0]) / 2, top_y + size * 0.115), "S.H.I.E.L.D.", fill=(235, 248, 255), font=f1)
+              b2 = draw.textbbox((0, 0), "BY OTABEK HUSANOV", font=f2)
+              draw.text((cx - (b2[2] - b2[0]) / 2, size * 0.825), "BY OTABEK HUSANOV", fill=(135, 210, 245), font=f2)
+              return img
+
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, px in densities.items():
+              if not os.listdir(f"app/src/main/res/{folder}"):
+                  im = make_icon(px)
+                  im.save(f"app/src/main/res/{folder}/ic_launcher.png")
+                  im.save(f"app/src/main/res/{folder}/ic_launcher_round.png")
+          PYEOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHIELD-full-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
